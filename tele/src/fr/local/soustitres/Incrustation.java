@@ -14,6 +14,11 @@ import android.media.projection.MediaProjectionManager;
 import android.content.pm.ServiceInfo;
 import android.util.Log;
 import java.io.OutputStream;
+import java.io.InputStream;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -42,8 +47,55 @@ public class Incrustation extends Service {
     static volatile String sens = "ar-fr";      // sens des sous-titres, annoncé au Mac (UDP 5008)
     static final String TAG = "SousTitres";
     MediaProjection projection;
-    volatile InetAddress mac;          // appris par la balise du Mac (UDP 5007)
+    volatile InetAddress mac;          // candidat, appris par la balise du Mac (UDP 5007) — pas encore vérifié
+    volatile InetAddress macVerifie;   // Mac appairé : poignée de main réussie (seul accepté pour les sous-titres)
+    volatile boolean connecte = false;
+    volatile InetAddress refuse; volatile long refuseJusqua = 0; boolean refusAffiche = false;
     volatile int portMac = 5006;
+
+    // Appairage (4/12) : jeton secret partagé avec le Mac, mis dans l'appli par tele/construire.sh (classe Jeton générée)
+    static byte[] hmac(byte[]... parts) throws Exception {
+        Mac m = Mac.getInstance("HmacSHA256");
+        m.init(new SecretKeySpec(Jeton.JETON.getBytes("UTF-8"), "HmacSHA256"));
+        for (byte[] p : parts) m.update(p);
+        return m.doFinal();
+    }
+    static String hex(byte[] b) { StringBuilder sb = new StringBuilder(); for (byte x : b) sb.append(String.format("%02x", x & 0xff)); return sb.toString(); }
+    static String ip(InetAddress a) { String t = a.getHostAddress(); int i = t.indexOf('%'); if (i >= 0) t = t.substring(0, i); if (t.startsWith("::ffff:")) t = t.substring(7); return t; }
+    // message UDP signé : contenu + « \n » + HMAC hexadécimal ; renvoie le contenu, ou null si la signature est fausse
+    static String verifier(byte[] d, int n) {
+        try {
+            int i = n - 1; while (i >= 0 && d[i] != '\n') i--;
+            if (i < 0 || n - i - 1 != 64) return null;
+            byte[] corps = java.util.Arrays.copyOfRange(d, 0, i);
+            String attendu = hex(hmac(corps));
+            String recu = new String(d, i + 1, 64, "UTF-8");
+            return MessageDigest.isEqual(attendu.getBytes("UTF-8"), recu.getBytes("UTF-8")) ? new String(corps, "UTF-8") : null;
+        } catch (Exception e) { return null; }
+    }
+    static byte[] signer(String m) throws Exception { return (m + "\n" + hex(hmac(m.getBytes("UTF-8")))).getBytes("UTF-8"); }
+    static void lireTout(InputStream in, byte[] b) throws Exception {
+        int k = 0; while (k < b.length) { int r = in.read(b, k, b.length - k); if (r < 0) throw new java.io.EOFException(); k += r; }
+    }
+    // Poignée de main avec le Mac (aucun son envoyé avant) — voir src/Tele.swift
+    boolean poigneeDeMain(Socket sock) {
+        try {
+            sock.setSoTimeout(3000);
+            InputStream in = sock.getInputStream(); OutputStream out = sock.getOutputStream();
+            byte[] d = new byte[19]; lireTout(in, d);
+            if (d[0] != 'S' || d[1] != 'T' || d[2] != '1') return false;
+            byte[] nM = java.util.Arrays.copyOfRange(d, 3, 19);
+            byte[] ipT = ip(sock.getLocalAddress()).getBytes("UTF-8"), ipM = ip(sock.getInetAddress()).getBytes("UTF-8");
+            byte[] nT = new byte[16]; new SecureRandom().nextBytes(nT);
+            byte[] preuve = hmac("tele".getBytes("UTF-8"), nM, ipT, ipM);
+            byte[] r = new byte[48]; System.arraycopy(preuve, 0, r, 0, 32); System.arraycopy(nT, 0, r, 32, 16);
+            out.write(r); out.flush();
+            byte[] rep = new byte[32]; lireTout(in, rep);
+            boolean ok = MessageDigest.isEqual(rep, hmac("mac".getBytes("UTF-8"), nT, ipT, ipM));
+            if (ok) sock.setSoTimeout(0);
+            return ok;
+        } catch (Exception e) { Log.w(TAG, "poignée de main", e); return false; }
+    }
     static final int PORT = 5005;
     WindowManager wm;
     LinearLayout boite;
@@ -146,7 +198,11 @@ public class Incrustation extends Service {
                 DatagramPacket pk = new DatagramPacket(tampon, tampon.length);
                 s.receive(pk);
                 try {
-                    JSONObject j = new JSONObject(new String(pk.getData(), 0, pk.getLength(), "UTF-8"));
+                    InetAddress v = macVerifie;
+                    if (v == null || !v.equals(pk.getAddress())) continue;          // seulement le Mac appairé
+                    String corps = verifier(pk.getData(), pk.getLength());
+                    if (corps == null) continue;                                     // signature fausse : ignoré
+                    JSONObject j = new JSONObject(corps);
                     final String f = j.optString("fr"), a = j.optString("ar");
                     final boolean info = j.optBoolean("info");
                     final double duree = j.optDouble("duree", 6);
@@ -233,13 +289,15 @@ public class Incrustation extends Service {
                 try {
                     DatagramPacket pk = new DatagramPacket(t, t.length); s.receive(pk);
                     String m = new String(pk.getData(), 0, pk.getLength(), "UTF-8").trim();
-                    if (m.startsWith("SOUSTITRES")) {
-                        String[] p = m.split(" ");
-                        if (p.length > 1) portMac = Integer.parseInt(p[1]);
-                        if (mac == null || !mac.equals(pk.getAddress())) Log.i(TAG, "Mac trouvé : " + pk.getAddress());
-                        mac = pk.getAddress();
-                    }
-                } catch (java.net.SocketTimeoutException e) { }
+                    if (!m.startsWith("SOUSTITRES ") || connecte) continue;           // connecté : on garde le Mac vérifié
+                    if (pk.getAddress().equals(refuse) && System.currentTimeMillis() < refuseJusqua) continue;
+                    String[] p = m.split(" ");
+                    int port = p.length > 1 ? Integer.parseInt(p[1]) : 5006;
+                    if (port < 1024 || port > 65535) continue;
+                    portMac = port;
+                    if (mac == null || !mac.equals(pk.getAddress())) Log.i(TAG, "Mac candidat : " + pk.getAddress());
+                    mac = pk.getAddress();
+                } catch (java.net.SocketTimeoutException e) { } catch (Exception e) { /* balise illisible : ignorée */ }
             }
         } catch (Exception e) { Log.e(TAG, "balise", e); }
     }
@@ -271,13 +329,14 @@ public class Incrustation extends Service {
             n += k; lues += k;
             long t = System.currentTimeMillis();
             // âge du son capté au moment de l'envoi (latence de la capture), envoyé au Mac toutes les 5 s
-            if (ctrl != null && mac != null && t - dernierLat > 5000 && rec.getTimestamp(ts, android.media.AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+            InetAddress mv = macVerifie;
+            if (ctrl != null && connecte && mv != null && t - dernierLat > 5000 && rec.getTimestamp(ts, android.media.AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
                 double age = (System.nanoTime() - ts.nanoTime) / 1e6 - (lues - ts.framePosition) * 1000.0 / 16000;
-                try { byte[] m = String.format(java.util.Locale.US, "LAT %.0f", age).getBytes("UTF-8"); ctrl.send(new DatagramPacket(m, m.length, mac, 5008)); } catch (Exception e) {}
+                try { byte[] m = signer(String.format(java.util.Locale.US, "LAT %.0f", age)); ctrl.send(new DatagramPacket(m, m.length, mv, 5008)); } catch (Exception e) {}
                 dernierLat = t;
             }
-            if (ctrl != null && mac != null && t - dernierSens > 1000) {
-                try { byte[] m = ("SENS " + sens).getBytes("UTF-8"); ctrl.send(new DatagramPacket(m, m.length, mac, 5008)); } catch (Exception e) {}
+            if (ctrl != null && connecte && mv != null && t - dernierSens > 1000) {
+                try { byte[] m = signer("SENS " + sens); ctrl.send(new DatagramPacket(m, m.length, mv, 5008)); } catch (Exception e) {}
                 dernierSens = t;
             }
             if (t - dernierLog > 1000) {
@@ -285,12 +344,25 @@ public class Incrustation extends Service {
                 dernierLog = t; somme = 0; n = 0;
             }
             if (out == null && mac != null) {
-                try { sock = new Socket(); sock.connect(new InetSocketAddress(mac, portMac), 1500); sock.setTcpNoDelay(true); out = sock.getOutputStream(); Log.i(TAG, "connecté au Mac"); }
+                InetAddress cand = mac;
+                try {
+                    sock = new Socket(); sock.connect(new InetSocketAddress(cand, portMac), 1500); sock.setTcpNoDelay(true);
+                    if (poigneeDeMain(sock)) {
+                        macVerifie = cand; connecte = true; out = sock.getOutputStream(); refusAffiche = false;
+                        Log.i(TAG, "connecté au Mac (appairage vérifié)");
+                    } else {
+                        try { sock.close(); } catch (Exception x) {}
+                        refuse = cand; refuseJusqua = System.currentTimeMillis() + 30000; mac = null;
+                        Log.w(TAG, "Mac refusé (appairage) : " + cand);
+                        if (!refusAffiche) { refusAffiche = true; h.post(new Runnable() { public void run() {
+                            montrer("Mac refusé : appairage différent (réinstaller l'appli télé avec tele/construire.sh)", "", true, 10); } }); }
+                    }
+                }
                 catch (Exception e) { out = null; try { Thread.sleep(500); } catch (InterruptedException x) {} }
             }
             if (out != null) {
                 try { out.write(o, 0, 2 * k); }
-                catch (Exception e) { Log.w(TAG, "Mac déconnecté"); try { sock.close(); } catch (Exception x) {} out = null; }
+                catch (Exception e) { Log.w(TAG, "Mac déconnecté"); try { sock.close(); } catch (Exception x) {} out = null; connecte = false; }
             }
         }
         rec.stop(); rec.release();

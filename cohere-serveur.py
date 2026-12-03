@@ -94,8 +94,12 @@ class Gestion(BaseHTTPRequestHandler):
             duree = len(pcm) / 16000
             print(f"{time.time()-t:.2f} s lp{lp:.2f} | {texte}", flush=True)
             seg = [{"text": texte, "start": t0, "end": t1 if t1 > t0 else duree, "avg_logprob": lp, "no_speech_prob": 0.0}] if texte else []
-            self.repondre(200, {"text": texte, "language": "ar" if langue in ("ar", "auto") else langue,
-                                "detected_language": "arabic" if langue in ("ar", "auto") else langue, "segments": seg})
+            lg = langue
+            if langue == "auto":   # détection simple par l'écriture : Cohere arabe transcrit aussi le français
+                ar_ = sum(1 for c in texte if "\u0600" <= c <= "\u06ff"); la = sum(1 for c in texte if c.isascii() and c.isalpha())
+                lg = "fr" if la > ar_ else "ar"
+            self.repondre(200, {"text": texte, "language": lg if lg != "auto" else "ar",
+                                "detected_language": "arabic" if lg in ("ar", "auto") else ("french" if lg == "fr" else lg), "segments": seg})
         except Exception as e:
             self.repondre(500, {"error": str(e)})
 

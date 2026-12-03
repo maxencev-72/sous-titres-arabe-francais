@@ -1,5 +1,5 @@
 # Réglages de SousTitres Télé (arabe_direct, max, min, pause : pris en compte en 3 s ; modele : à la relance)
-# modele=turbo (par défaut, ≈ 2,3 s) ; modele=large : entend mieux mais le retard s’empile sur les passages bavards
+# modele=turbo (Whisper, utilisé seulement si asr=whisper)
 # arabe_direct=1 : ligne arabe pendant la phrase (coûte ≈ 0,8 s au français, demande une relance)
 modele=turbo
 arabe_direct=0

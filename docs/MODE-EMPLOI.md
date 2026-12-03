@@ -10,6 +10,14 @@ Comme l'écran du Mac est recopié sur la télé par AirScreen, tout apparaît a
 
 Tout se passe sur le Mac : pas de compte, rien de payant, aucune vidéo téléchargée.
 
+Depuis le 4 décembre 2026, le mode Mac utilise **les mêmes moteurs que le mode télé** :
+reconnaissance **Cohere Transcribe** (version dialectale), traduction **Aya Expanse 8B** avec le
+**glossaire**. Comme le différé de 15 s laisse du temps, les morceaux sont plus longs (jusqu'à 6 s
+de parole) et Aya dispose de 4 s par réplique au lieu de 2. Essai sur 3 min d'une chaîne syrienne :
+38 répliques sur 38 traduites par Aya, chaque sous-titre prêt au plus 8,9 s après le début de la
+réplique, donc affiché à l'heure. En mode `--sens auto` (détection de la langue), c'est Whisper qui
+écoute ; le secours de traduction est la traduction Apple hors ligne.
+
 ## Le principe : un léger différé pour des sous-titres pile à l'heure
 
 Par défaut, l'outil **rejoue l'image et le son avec 15 secondes de retard**, comme un direct
@@ -84,6 +92,14 @@ s'affiche **par-dessus** la vidéo. C'est seulement du texte : le son de la sér
    À l'allumage et à chaque changement, un petit repère « عربي → FR » ou « FR → عربي » s'affiche
    5 s en haut à droite.
 3. Revenir dans Shahid.
+
+**Appairage (sécurité) :** la télé et le Mac partagent un jeton secret
+(`jeton-appairage.txt`, créé par `tele/construire.sh` et mis dans l'appli télé, jamais publié).
+À chaque connexion, chacun prouve à l'autre qu'il connaît le jeton (défi-réponse HMAC-SHA256),
+puis chaque message (sous-titres, choix du sens, mesures) est signé. Un autre appareil du Wi-Fi ne
+peut donc ni recevoir le son de la télé, ni afficher du texte dessus. Si la télé affiche
+« Mac refusé : appairage différent », reconstruire l'appli télé avec `tele/construire.sh` depuis
+ce Mac.
 
 **Arrêter :** tuile **Sous-titres** → « Éteindre » ; sur le Mac : re-cliquer sur l'icône
 **SousTitres Télé** du Dock, ou **⌃⌥Q**.
@@ -217,7 +233,7 @@ Il occupe la puce graphique et fait passer le décalage de ≈ 2 s à 4-5 s.
 | `--gemma` | traduction par un modèle d'IA local (Gemma) : français plus naturel, mais invente parfois |
 | `--ecran 1` | utiliser le 2ᵉ écran si le Mac en a plusieurs |
 
-## Ce qu'il faut savoir (mesures du 3 décembre 2026, Bab al-Hara épisode 1)
+## Ce qu'il faut savoir (mesures du 3 décembre 2026, Bab al-Hara épisode 1, avec l'ancienne chaîne Whisper + Apple)
 
 - **Synchronisation (mode différé, 15 s)** : sur les répliques mesurées, chaque sous-titre
   était prêt **3 à 6,5 s avant** le moment de l'afficher → affiché pile à l'heure.
@@ -251,8 +267,8 @@ Il occupe la puce graphique et fait passer le décalage de ≈ 2 s à 4-5 s.
 ## Comment ça marche (pour mémoire)
 
 Son de toutes les applis (« tap » Core Audio, coupé à la source) → découpage aux pauses →
-**Whisper large-v3-turbo** (whisper.cpp, sur la puce du Mac) → traduction **Apple hors ligne**
-arabe→français → sous-titre daté. En parallèle, l'écran est capté (ScreenCaptureKit), compressé
+**Cohere Transcribe** dialectal (ou Whisper large-v3-turbo en mode `--sens auto`) → traduction
+**Aya Expanse 8B** (secours : traduction Apple hors ligne) → sous-titre daté. En parallèle, l'écran est capté (ScreenCaptureKit), compressé
 en H.264 et rejoué 15 s plus tard avec le son, sur une seule horloge (AVSampleBufferRenderSynchronizer).
 
 Fichiers : l'appli est dans `/Applications/SousTitres.app` ; dans `~/SousTitresSyrie` : `sous-titres` (lanceur), `src/` (code), `modeles/` (≈ 3,4 Go),

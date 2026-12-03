@@ -86,7 +86,7 @@ struct Reglages {
             r.arabeDirect = r.tele && !a0.contains("--sans-arabe-direct")
         }
         if !r.direct {
-            if !r.maxDefini { r.maxSec = min(8, r.avance - 6) }   // morceaux plus longs = meilleure reconnaissance
+            if !r.maxDefini { r.maxSec = min(6, r.avance - 6) }   // morceaux plus longs = meilleure reconnaissance (6 s : Aya suit encore)
             r.retardMax = r.avance
         }
         r.maxSec = min(r.maxSec, 9)     // Whisper -ac 512 couvre ≈ 10 s
@@ -751,7 +751,8 @@ final class Appli: NSObject, NSApplicationDelegate {
         let url = urlWhisper
         if await serveurPret(url) {
             journal.log("whisper-server déjà lancé sur le port \(r.port), réutilisé")
-        } else if !r.serveurExterne, r.tele, reglageFichier("asr") == "cohere", let p = lancerCohere() {
+        // mode Mac aussi depuis le 4/12 (sauf sens « auto » : la détection de langue reste à Whisper)
+        } else if !r.serveurExterne, r.tele || r.sens != "auto", reglageFichier("asr") == "cohere", let p = lancerCohere() {
             // Cohere Transcribe (arabe dialectal, transcribe.cpp) : entend nettement mieux que Whisper, ≈ 0,2 s par morceau (3/12)
             serveur = p
             var ok = false
@@ -976,10 +977,12 @@ final class Appli: NSObject, NSApplicationDelegate {
         let ind = glos.indice(texte, de: lg)
         if !ind.isEmpty { journal.log("glossaire :" + ind.dropFirst(14)) }
         let p = ayaPrefixe(lg, ctx) + texte + ind + "<|END_OF_TURN_TOKEN|><|START_OF_TURN_TOKEN|><|CHATBOT_TOKEN|>"
-        // au plus 2 s (sinon NLLB prend le relais) et 50 jetons
+        // en direct : au plus 2 s (sinon NLLB prend le relais) et 50 jetons ; en différé (mode Mac), les morceaux
+        // vont jusqu'à 6 s de parole et le différé de 15 s absorbe l'attente : 4 s et 120 jetons
+        let direct = await MainActor.run { r.direct }
         let t0 = maintenant()
-        let brut = await ayaFlux(["prompt": p, "n_predict": 50, "temperature": 0.1, "stop": ["\n", "<|END_OF_TURN_TOKEN|>"],
-                                  "cache_prompt": true, "id_slot": slot], delai: 2.0)
+        let brut = await ayaFlux(["prompt": p, "n_predict": direct ? 50 : 120, "temperature": 0.1, "stop": ["\n", "<|END_OF_TURN_TOKEN|>"],
+                                  "cache_prompt": true, "id_slot": slot], delai: direct ? 2.0 : 4.0)
         var t = (brut ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         t = t.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: CharacterSet(charactersIn: " \"«»“”'"))
         // le contexte s'allonge (16 répliques au plus), puis repart des 4 dernières
@@ -1163,6 +1166,8 @@ final class Appli: NSObject, NSApplicationDelegate {
         } else if r.sens != "ar-fr" { journal.log("Traduction français→arabe non installée : sens unique arabe→français") }
         if r.sens == "fr-ar" { langue = "fr" }
         if r.gemma { await demarrerGemma() }
+        // mode Mac : Aya traduit aussi (4/12) ; avec le différé de 15 s, ses 0,6 s ne coûtent rien. Apple prend le relais en attendant.
+        if !r.tele { Task.detached { [self] in await self.lancerAya() } }
 
         // 3. File de traitement
         let (flux, cont) = AsyncStream.makeStream(of: Morceau.self, bufferingPolicy: .unbounded)
@@ -1598,7 +1603,7 @@ final class Appli: NSObject, NSApplicationDelegate {
         let suite = { [self] () async -> Void in
         var tr = ""
         if r.gemma, lg == "ar", let g = try? await traduireGemma(propre), !g.isEmpty { tr = g }
-        if tr.isEmpty, r.direct, let f = await traduireAya(propre, de: lg) { tr = f }    // flux : traduction précise (Aya)
+        if tr.isEmpty, let f = await traduireAya(propre, de: lg) { tr = f }    // traduction précise (Aya), télé et Mac
         if tr.isEmpty, anglais { tr = propre }                                           // anglais : NLLB/Apple ne savent pas (arabe → français), on l'affiche tel quel
         if tr.isEmpty, r.direct, let f = await traduireVite(propre, de: lg) { tr = f }   // secours : traduction rapide (NLLB)
         if tr.isEmpty {
