@@ -230,7 +230,6 @@ Il occupe la puce graphique et fait passer le décalage de ≈ 2 s à 4-5 s.
 | `--sens ar-fr` / `--sens fr-ar` | force un sens au lieu de la détection automatique |
 | `--taille 70` | taille du texte (par défaut ≈ 5,5 % de la hauteur de l'écran) |
 | `--sans-aya` | télé : traduction rapide NLLB seule (moins juste), si le Mac manque de mémoire |
-| `--gemma` | traduction par un modèle d'IA local (Gemma) : français plus naturel, mais invente parfois |
 | `--ecran 1` | utiliser le 2ᵉ écran si le Mac en a plusieurs |
 
 ## Ce qu'il faut savoir (mesures du 3 décembre 2026, Bab al-Hara épisode 1, avec l'ancienne chaîne Whisper + Apple)
