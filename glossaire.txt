@@ -1,0 +1,96 @@
+# Glossaire de traduction (relu à chaud toutes les 3 s, sans relancer l'appli)
+# Une ligne par mot : formes arabes séparées par | = traduction française
+# Écrire les mots sans « ال » ; voyelles, hamza (أ إ آ) et ة/ه sont ignorées automatiquement.
+# Quand un de ces mots est entendu, Aya reçoit l'indice « mot = traduction » avec la réplique.
+# Ne pas mettre ici un mot qui a un autre sens courant (ex. طحين = farine, حمص = aussi la ville de Homs).
+
+# Cuisine
+بشاميل|بشامال|بشامل|باشاميل|بشميل = béchamel
+طحينة|طحينية|طحينات = tahiné (crème de sésame)
+دبس رمان|دبس الرمان = mélasse de grenade
+برغل = boulgour
+فريكة = freekeh (blé vert grillé)
+سماق = sumac
+زعتر = zaatar
+لبنة = labné
+مكدوس = makdous
+ملوخية = mloukhiyé
+يبرق|ورق عنب = feuilles de vigne farcies
+كنافة = knafeh
+معمول = maamoul
+قطايف = katayef
+فتوش = fattouche
+تبولة = taboulé
+متبل = moutabal
+بابا غنوج = baba ganoush
+فتة = fatteh
+شاورما|شاورمة = chawarma
+منسف = mansaf
+مقلوبة = maqlouba
+محشي = farcis
+شيش برك = chich barak
+كبسة = kabsa
+صنوبر = pignons de pin
+قشطة = crème (achta)
+مستكة = mastic
+ماء الزهر|مي زهر|ماي زهر = eau de fleur d'oranger
+ماء الورد|مي ورد|ماي ورد = eau de rose
+مناقيش|منقوشة = man'ouché
+لحم بعجين|لحمة بعجين = lahm bi ajine
+صفيحة = sfiha
+شنكليش = chankliche
+كبة = kebbé
+قرنبيط = chou-fleur
+باذنجان|بتنجان = aubergine
+كوسا = courgettes
+بقدونس = persil
+كزبرة = coriandre
+كمون = cumin
+هيل = cardamome
+معكرونة|مكرونة = pâtes
+ريزوتو = risotto
+
+# Prénoms d'une émission ou d'une série précise : les ajouter ici, par exemple
+# عزيز|عزيس = Aziz (prénom)
+
+# Prénoms courants (3/12) : seulement ceux qui ne sont pas aussi un mot courant.
+# Exclus exprès : علي (« sur moi »), حسن (« bien »), عمر (« âge »), نور, أمل, سعيد, جميل, كريم, هدى, فرح,
+# سلام, صباح, حياة, منى, وفاء, أمين, عزيزي, لما (« quand »), ديما, لينا, توفيق (« bonne chance »), وسيم, باسل, ماهر…  (Aya les garde déjà comme prénoms quand le sens l'indique)
+أحمد = Ahmad (prénom)
+محمد = Mohammad (prénom)
+محمود = Mahmoud (prénom)
+مصطفى = Moustafa (prénom)
+عبدو|عبده = Abdou (prénom)
+عبد الله|عبدالله = Abdallah (prénom)
+عبد الرحمن|عبدالرحمن = Abdel Rahman (prénom)
+خالد = Khaled (prénom)
+يوسف = Youssef (prénom)
+إبراهيم = Ibrahim (prénom)
+إسماعيل = Ismaïl (prénom)
+حسين = Hussein (prénom)
+مرزوق = Marzouk (prénom)
+عماد = Imad (prénom)
+سامر = Samer (prénom)
+رامي = Rami (prénom)
+فادي = Fadi (prénom)
+فادية|فاديا = Fadia (prénom)
+شادي = Chadi (prénom)
+شادية|شاديا = Chadia (prénom)
+طارق = Tarek (prénom)
+زياد = Ziad (prénom)
+مازن = Mazen (prénom)
+جورج = Georges (prénom)
+معتز = Mouataz (prénom)
+لطفية = Lotfia (prénom)
+رنا = Rana (prénom)
+لمى = Lama (prénom)
+ريم = Rim (prénom)
+رشا = Racha (prénom)
+هبة = Hiba (prénom)
+سلمى = Salma (prénom)
+فاطمة|فطوم = Fatima (prénom)
+زينب = Zeinab (prénom)
+مريم = Myriam (prénom)
+خديجة = Khadija (prénom)
+حميدة = Hamida (prénom)
+سعاد = Souad (prénom)

@@ -1,0 +1,58 @@
+#!/bin/bash
+# Lance les sous-titres français. Par défaut : image et son différés de 15 s, sous-titres synchronisés.
+# Options : --avance 20  --direct (sans différé)  --arabe  --taille 64  --gemma  --ecran 1
+# Arrêt : Ctrl-C ici, ⌃⌥Q, ou clic sur l'icône SousTitres du Dock.
+set -e
+DOSSIER="$(cd "$(dirname "$0")" && pwd)"
+APP="/Applications/SousTitres.app"
+SRC_DIR="$DOSSIER/src"
+BIN="$APP/Contents/MacOS/SousTitres"
+
+if [ ! -f "$DOSSIER/modeles/ggml-large-v3-turbo-q8_0.bin" ]; then
+  echo "Téléchargement du modèle Whisper (≈ 870 Mo, une seule fois)…"
+  mkdir -p "$DOSSIER/modeles"
+  curl -L --fail -o "$DOSSIER/modeles/ggml-large-v3-turbo-q8_0.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin
+  curl -L --fail -o "$DOSSIER/modeles/ggml-silero-v5.1.2.bin" https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
+fi
+
+if [ ! -x "$BIN" ] || [ -n "$(find "$SRC_DIR" -name '*.swift' -newer "$BIN")" ]; then
+  echo "Compilation de l'appli…"
+  mkdir -p "$APP/Contents/MacOS"
+  cat > "$APP/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>fr.local.soustitres</string>
+<key>CFBundleName</key><string>SousTitres</string>
+<key>CFBundleExecutable</key><string>SousTitres</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>CFBundleIconFile</key><string>SousTitres</string>
+<key>NSScreenCaptureUsageDescription</key><string>Rejouer l'image en différé avec les sous-titres.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Capter le son des vidéos pour les sous-titrer.</string>
+</dict></plist>
+EOF
+  mkdir -p "$APP/Contents/Resources" && cp "$DOSSIER/icone/SousTitres.icns" "$APP/Contents/Resources/"
+  swiftc -O -swift-version 5 -parse-as-library -o "$BIN" "$SRC_DIR"/*.swift
+  codesign --force -s - --identifier fr.local.soustitres -r='designated => identifier "fr.local.soustitres"' "$APP"
+fi
+
+# « SousTitres Télé » : même programme, pour la Freebox (son reçu par le Wi-Fi). Se lance quand on veut.
+TELE="/Applications/SousTitres Télé.app"
+if [ ! -x "$TELE/Contents/MacOS/SousTitres" ] || [ "$BIN" -nt "$TELE/Contents/MacOS/SousTitres" ]; then
+  mkdir -p "$TELE/Contents/MacOS" "$TELE/Contents/Resources"
+  sed -e 's#<string>fr.local.soustitres</string>#<string>fr.local.soustitres.tele</string>#' \
+      -e 's#<key>CFBundleName</key><string>SousTitres</string>#<key>CFBundleName</key><string>SousTitres Télé</string>#' \
+      -e 's#<key>CFBundleIconFile</key><string>SousTitres</string>#<key>CFBundleIconFile</key><string>SousTitresTele</string>#' \
+      "$APP/Contents/Info.plist" > "$TELE/Contents/Info.plist"
+  cp "$BIN" "$TELE/Contents/MacOS/SousTitres"
+  cp "$DOSSIER/icone/SousTitresTele.icns" "$TELE/Contents/Resources/"
+  codesign --force -s - --identifier fr.local.soustitres.tele -r='designated => identifier "fr.local.soustitres.tele"' "$TELE"
+fi
+[ "$1" = "--construire" ] && { echo "Appli construite."; exit 0; }
+
+pkill -f "$BIN" 2>/dev/null || true
+trap 'pkill -f "$BIN" 2>/dev/null; exit 0' INT TERM
+echo "Sous-titres lancés. Pour arrêter : ⌃⌥Q, clic sur l'icône du Dock, ou Ctrl-C ici."
+open -W -n "$APP" --args "$@"

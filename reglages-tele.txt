@@ -1,0 +1,17 @@
+# Réglages de SousTitres Télé (arabe_direct, max, min, pause : pris en compte en 3 s ; modele : à la relance)
+# modele=turbo (par défaut, ≈ 2,3 s) ; modele=large : entend mieux mais le retard s’empile sur les passages bavards
+# arabe_direct=1 : ligne arabe pendant la phrase (coûte ≈ 0,8 s au français, demande une relance)
+modele=turbo
+arabe_direct=0
+fr_direct=0
+max=1.8
+min=0.9
+pause=200
+# position = hauteur des sous-titres sur la télé, en % de l'écran depuis le bas (3 = tout en bas, 13 = au-dessus des bandeaux des chaînes d'info)
+position=3
+# confiance = seuil anti-charabia : une réplique de 7 mots au plus est masquée si Whisper est moins sûr que −confiance (0.38 par défaut ; plus grand = moins de répliques masquées)
+confiance=0.38
+# asr = moteur de reconnaissance vocale (pris en compte à la relance) : cohere (Cohere Transcribe dialectal, par défaut depuis le 3/12) ou whisper
+asr=cohere
+# asr_modele = dialectal (par défaut) ou base (Cohere Transcribe Arabic officiel)
+asr_modele=dialectal

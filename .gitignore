@@ -1,0 +1,20 @@
+# Modèles, environnements et outils téléchargés par installer.sh (plusieurs Go)
+modeles/
+asr-essais/
+nllb-env/
+conversion/
+# Journaux des séances (contiennent le texte de ce qui a été regardé)
+journaux/
+# Clés et secrets : jamais dans le dépôt
+cle-*.txt
+*.jks
+*.keystore
+.env
+# Appli télé construite
+tele/build/
+*.apk
+*.idsig
+# Divers
+__pycache__/
+*.pyc
+.DS_Store
