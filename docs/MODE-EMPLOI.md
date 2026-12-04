@@ -269,9 +269,11 @@ Il occupe la puce graphique et fait passer le décalage de ≈ 2 s à 4-5 s.
 - **Message sur la traduction non installée** : Réglages Système › Général › Langue et région ›
   *Langues de traduction* › télécharger **Arabe** et **Français**.
 - **Écran noir ou figé** : quitter (⌃⌥Q) et relancer ; ou utiliser `--direct`.
-- **Message « LM Studio a un modèle chargé… »** : avec 16 Go de mémoire partagée, un seul gros modèle local
-  à la fois. Les sous-titres ne chargent pas Aya par-dessus un modèle de LM Studio : ils traduisent avec NLLB
-  (plus simple) et réessaient toutes les 30 s. Éjecter le modèle dans LM Studio suffit, Aya se charge tout seul.
+- **Traduction plus simple que d'habitude, ou message « … a un modèle chargé »** : un autre modèle d'IA
+  occupe sans doute déjà la mémoire du Mac. Avec 16 Go, un seul gros modèle local tient à la fois. Les
+  sous-titres continuent, mais avec la traduction simple (NLLB) au lieu d'Aya. Fermer l'autre modèle, puis
+  relancer les sous-titres, rend la traduction précise. Si cet autre modèle tourne dans LM Studio, l'appli
+  le détecte toute seule (sans rien y changer) et charge Aya dès qu'il est éjecté. Sans LM Studio, rien à faire.
   Les serveurs de l'appli (Cohere, NLLB, Aya) s'arrêtent toujours avec elle, même si elle est tuée ou plante.
 - **Rien ne s'affiche** : regarder le dernier `journal-….txt` dans `~/SousTitresSyrie/journaux`.
 
