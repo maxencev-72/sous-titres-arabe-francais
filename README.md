@@ -132,6 +132,9 @@ une image noire quand on la filme : l'outil le voit et passe alors en direct, sa
    **Français → Arabe** ou **Éteindre**.
 3. Revenir dans l'appli de la série.
 
+Les sous-titres s'affichent comme ceux de YouTube : une bande sombre par ligne, et les lignes remontent
+quand une nouvelle réplique arrive, la fin de la précédente restant au-dessus pour suivre la conversation.
+
 Rien ne démarre tout seul : on allume quand on veut, on éteint depuis la tuile.
 
 ## Sécurité

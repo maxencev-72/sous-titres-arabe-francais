@@ -535,50 +535,54 @@ enum Filtre {
 // MARK: - Bandeau de sous-titres
 
 final class VueSousTitres: NSView {
-    var fr = ""
+    // style « YouTube » (4/12) : chaque ligne sur sa propre bande sombre, alignées à gauche dans un bloc centré ;
+    // les nouvelles lignes arrivent en bas et les précédentes remontent
+    var lignes: [String] = []
     var ar = ""
     var info = false
     var taille: CGFloat = 56
     var arabe = false
 
+    var police: NSFont { NSFont.systemFont(ofSize: taille, weight: .medium) }
+    var largeurMax: CGFloat { bounds.width * 0.8 }
+
+    // découpe un texte en lignes qui tiennent dans la largeur, mot par mot
+    func couper(_ t: String) -> [String] {
+        let att: [NSAttributedString.Key: Any] = [.font: police]
+        var r: [String] = [], l = ""
+        for mot in t.split(whereSeparator: { $0 == " " || $0 == "\n" }) {
+            let essai = l.isEmpty ? String(mot) : l + " " + mot
+            if !l.isEmpty && (essai as NSString).size(withAttributes: att).width > largeurMax - taille * 0.7 { r.append(l); l = String(mot) }
+            else { l = essai }
+        }
+        if !l.isEmpty { r.append(l) }
+        return r
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill(); bounds.fill()
-        guard !fr.isEmpty || (arabe && !ar.isEmpty) else { return }
-        let padH: CGFloat = taille * 0.45, padV: CGFloat = taille * 0.22, ecart: CGFloat = taille * 0.12
-        let largeurMax = bounds.width * 0.92 - 2 * padH
-        let para = NSMutableParagraphStyle(); para.alignment = .center; para.lineBreakMode = .byWordWrapping
-        let ombre = NSShadow(); ombre.shadowColor = .black; ombre.shadowBlurRadius = 3; ombre.shadowOffset = NSSize(width: 1, height: -1)
-
-        func chaine(_ t: String, _ p: CGFloat, _ c: NSColor, _ w: NSFont.Weight) -> NSAttributedString {
-            NSAttributedString(string: t, attributes: [.font: NSFont.systemFont(ofSize: p, weight: w), .foregroundColor: c,
-                                                       .paragraphStyle: para, .shadow: ombre])
+        let padH = taille * 0.32, padV = taille * 0.08
+        let coul: NSColor = info ? NSColor(white: 0.8, alpha: 1) : .white
+        let attFr: [NSAttributedString.Key: Any] = [.font: police, .foregroundColor: coul]
+        let attAr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: taille * 0.6, weight: .medium),
+                                                     .foregroundColor: NSColor(red: 1, green: 0.88, blue: 0.45, alpha: 1)]
+        let bande = NSColor(white: 0.03, alpha: 0.78)
+        let tailles = lignes.map { ($0 as NSString).size(withAttributes: attFr) }
+        let bloc = tailles.map { $0.width }.max() ?? 0
+        let x0 = (bounds.width - bloc) / 2 - padH
+        var y: CGFloat = 0
+        for (l, t) in zip(lignes, tailles).reversed() {          // de bas en haut
+            let r = NSRect(x: x0, y: y, width: t.width + 2 * padH, height: t.height + 2 * padV)
+            bande.setFill(); r.fill()
+            (l as NSString).draw(at: NSPoint(x: x0 + padH, y: y + padV), withAttributes: attFr)
+            y += r.height
         }
-        func mesure(_ s: NSAttributedString) -> NSSize {
-            let r = s.boundingRect(with: NSSize(width: largeurMax, height: 10000), options: [.usesLineFragmentOrigin, .usesFontLeading])
-            return NSSize(width: ceil(r.width), height: ceil(r.height))
-        }
-        // réduit la taille si le français dépasse 2 lignes
-        var p = taille
-        var sFr = chaine(fr, p, info ? NSColor(white: 0.85, alpha: 1) : .white, .semibold)
-        var tFr = mesure(sFr)
-        let hauteurLigne = NSFont.systemFont(ofSize: taille, weight: .semibold).boundingRectForFont.height
-        while tFr.height > hauteurLigne * 2.3 && p > taille * 0.7 {
-            p -= 2; sFr = chaine(fr, p, .white, .semibold); tFr = mesure(sFr)
-        }
-        var blocs: [(NSAttributedString, NSSize)] = []
-        if arabe && !ar.isEmpty { let s = chaine(ar, taille * 0.6, NSColor(red: 1, green: 0.88, blue: 0.45, alpha: 1), .medium); blocs.append((s, mesure(s))) }
-        if !fr.isEmpty { blocs.append((sFr, tFr)) }
-        let l = blocs.map { $0.1.width }.max() ?? 0
-        let h = blocs.map { $0.1.height }.reduce(0, +) + ecart * CGFloat(blocs.count - 1)
-        let cadre = NSRect(x: (bounds.width - l) / 2 - padH, y: 0, width: l + 2 * padH, height: h + 2 * padV)
-        NSColor(white: 0, alpha: 0.62).setFill()
-        NSBezierPath(roundedRect: cadre, xRadius: taille * 0.25, yRadius: taille * 0.25).fill()
-        var y = cadre.maxY - padV
-        for (s, t) in blocs {
-            y -= t.height
-            s.draw(with: NSRect(x: cadre.minX + padH, y: y, width: cadre.width - 2 * padH, height: t.height),
-                   options: [.usesLineFragmentOrigin, .usesFontLeading])
-            y -= ecart
+        if arabe && !ar.isEmpty {
+            let t = (ar as NSString).size(withAttributes: attAr)
+            let w = min(t.width, largeurMax)
+            let r = NSRect(x: (bounds.width - w) / 2 - padH, y: y + padV * 2, width: w + 2 * padH, height: t.height + 2 * padV)
+            bande.setFill(); r.fill()
+            (ar as NSString).draw(in: r.insetBy(dx: padH, dy: padV), withAttributes: attAr)
         }
     }
 }
@@ -629,13 +633,20 @@ final class Bandeau {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.replacer() }
     }
 
+    var dernierTexte = 0.0
+    static let lignesMax = 3
     func afficher(fr: String, ar: String, info: Bool = false, duree: Double? = nil) {
-        vue.fr = fr; vue.ar = ar; vue.info = info
+        let t = maintenant()
+        // message d'info, retour à l'info, ou après un silence : on repart à vide ; sinon les lignes s'ajoutent en bas
+        if info || vue.info || t - dernierTexte > 4 { vue.lignes = [] }
+        if !fr.isEmpty { vue.lignes += vue.couper(fr); dernierTexte = t }
+        if vue.lignes.count > Bandeau.lignesMax { vue.lignes.removeFirst(vue.lignes.count - Bandeau.lignesMax) }
+        vue.ar = ar; vue.info = info
         vue.needsDisplay = true
         minuterie?.invalidate()
         let d = duree ?? min(9, max(3.5, 2.0 + Double(fr.count) * 0.06))
         minuterie = Timer.scheduledTimer(withTimeInterval: d, repeats: false) { [weak self] _ in
-            self?.vue.fr = ""; self?.vue.ar = ""; self?.vue.needsDisplay = true
+            self?.vue.lignes = []; self?.vue.ar = ""; self?.vue.needsDisplay = true
         }
     }
 }
@@ -1390,13 +1401,13 @@ final class Appli: NSObject, NSApplicationDelegate {
     @MainActor func montrer(fr: String, ar: String, info: Bool = false, duree: Double? = nil) {
         var d = duree ?? min(9, max(3.5, 2.0 + Double(fr.count) * 0.06))
         var fr = fr
-        if let l = lienTele, r.direct, !r.partiels, !info {   // la télé fait défiler elle-même (2 lignes fixes)
+        if let l = lienTele, r.direct, !r.partiels, !info {   // la télé fait remonter les lignes elle-même (style YouTube)
             let a = (r.arabe || vifArabeDirect) ? ar : ""   // français seul par défaut
-            // temps de lecture : un sous-titre reste au moins 1,5 s ; ce qui arrive avant attend (et s'ajoute s'il tient sur 2 lignes)
+            // temps de lecture : un sous-titre reste au moins 1,5 s ; ce qui arrive avant attend, regroupé avec ce qui attend
+            // déjà (jamais avec la phrase affichée : la télé la garde au-dessus, elle s'afficherait deux fois)
             let t = maintenant(), reste = teleAffichA + 1.5 - t
             if reste <= 0 && teleAttente == nil { teleAffichA = t; teleTexte = fr; l.envoyer(fr: fr, ar: a, info: false, duree: 8, ajout: true); return }
             if let p = teleAttente, (p + " " + fr).count <= 84 { teleAttente = p + " " + fr }
-            else if teleAttente == nil, (teleTexte + " " + fr).count <= 84, t - teleAffichA < 1.5 { teleAttente = teleTexte + " " + fr }
             else { teleAttente = fr }
             if !teleEnvoiPrevu {
                 teleEnvoiPrevu = true
@@ -1409,14 +1420,7 @@ final class Appli: NSObject, NSApplicationDelegate {
             }
             return
         }
-        if r.direct && !r.partiels && !info {
-            // deux lignes qui défilent : le morceau précédent au-dessus, le nouveau dessous
-            let t = maintenant()
-            let nouveau = fr
-            if !ligneAvant.isEmpty && t - ligneAvantA < 4.5 { fr = ligneAvant + "\n" + nouveau }
-            ligneAvant = nouveau; ligneAvantA = t
-            d = 4.5
-        }
+        if r.direct && !r.partiels && !info { d = 4.5 }   // les lignes remontent d'elles-mêmes (Bandeau.afficher)
         if let l = lienTele { l.envoyer(fr: fr, ar: r.arabe ? ar : "", info: info, duree: d) }
         else { bandeau.afficher(fr: fr, ar: ar, info: info, duree: d) }
     }

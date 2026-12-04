@@ -131,6 +131,10 @@ public class Incrustation extends Service {
     double position = 3;   // hauteur du bas de l'écran en % (réglable depuis le Mac : position= dans reglages-tele.txt)
     TextView badge; String sensAffiche = "";
     TextView fr, ar;
+    LinearLayout lignesBox;
+    final ArrayList<String> lignes = new ArrayList<String>();   // lignes françaises à l'écran, de haut en bas
+    static final int LIGNES_MAX = 3;
+    long dernierTexte = 0;
     final Handler h = new Handler(Looper.getMainLooper());
     final Runnable effacer = new Runnable() { public void run() { montrer("", "", false, 0); } };
     volatile boolean actif = true;
@@ -151,18 +155,17 @@ public class Incrustation extends Service {
         boite = new LinearLayout(this);
         boite.setOrientation(LinearLayout.VERTICAL);
         boite.setGravity(Gravity.CENTER_HORIZONTAL);
-        GradientDrawable fond = new GradientDrawable();
-        fond.setColor(Color.argb(170, 0, 0, 0)); fond.setCornerRadius(18);
-        boite.setBackground(fond);
-        boite.setPadding(36, 14, 36, 18);
-        ar = texte(20, Color.rgb(255, 225, 90));
-        fr = texte(30, Color.WHITE);
-        fr.setLines(2);                              // cadre fixe de 2 lignes : rien ne bouge
+        // style « YouTube » (4/12) : chaque ligne sur sa propre bande sombre, les lignes remontent quand une
+        // nouvelle arrive en bas (la fin de la réplique précédente reste au-dessus : on suit l'ordre des phrases)
+        ar = texte(24, Color.rgb(255, 225, 90));
         ar.setLines(1);                              // ligne arabe fixe (en direct) : la fin de la phrase reste visible
         ar.setEllipsize(android.text.TextUtils.TruncateAt.START);
-        ar.setTextSize(24);
-        fr.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
-        boite.addView(ar); boite.addView(fr);
+        ar.setBackgroundColor(Color.argb(200, 8, 8, 8)); ar.setPadding(18, 4, 18, 6);
+        fr = texte(30, Color.WHITE);                 // sert de modèle pour mesurer la largeur des lignes
+        lignesBox = new LinearLayout(this);
+        lignesBox.setOrientation(LinearLayout.VERTICAL);
+        lignesBox.setGravity(Gravity.START);
+        boite.addView(ar); boite.addView(lignesBox);
         boite.setVisibility(View.GONE);
         largeur = (int) (getResources().getDisplayMetrics().widthPixels * 0.80);
 
@@ -262,7 +265,7 @@ public class Incrustation extends Service {
     final ArrayList<String> morceaux = new ArrayList<String>();
     long dernierAjout = 0;
     void ajouter(String f, String a) {
-        // comme de vrais sous-titres : la nouvelle phrase remplace l'ancienne (pas de défilement)
+        // la nouvelle phrase s'ajoute en bas, les lignes précédentes remontent (voir montrer)
         dernierAjout = System.currentTimeMillis();
         if (f.isEmpty()) return;
         montrer(f, a, false, 8);
@@ -277,21 +280,58 @@ public class Incrustation extends Service {
         if (!hyp.isEmpty()) sp.setSpan(new android.text.style.ForegroundColorSpan(Color.argb(170, 255, 240, 170)),
                 t.length() - hyp.length(), t.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         ar.setText(sp); ar.setVisibility(View.VISIBLE);
-        if (fr.getText().length() == 0) fr.setVisibility(View.VISIBLE);
         boite.setVisibility(View.VISIBLE);
         h.removeCallbacks(effacer); h.postDelayed(effacer, 8000);
     }
 
+    // découpe un texte en lignes qui tiennent dans la largeur (mot par mot, comme les sous-titres YouTube)
+    ArrayList<String> couper(String t) {
+        ArrayList<String> r = new ArrayList<String>();
+        android.text.TextPaint pt = fr.getPaint();
+        float max = largeur - 2 * 18 - 8;
+        StringBuilder l = new StringBuilder();
+        for (String mot : t.trim().split("\\s+")) {
+            String essai = l.length() == 0 ? mot : l + " " + mot;
+            if (l.length() > 0 && pt.measureText(essai) > max) { r.add(l.toString()); l = new StringBuilder(mot); }
+            else { l = new StringBuilder(essai); }
+        }
+        if (l.length() > 0) r.add(l.toString());
+        return r;
+    }
+
+    TextView ligne(String t, int couleur) {
+        TextView v = new TextView(this);
+        v.setTextSize(30); v.setTextColor(couleur); v.setTypeface(Typeface.DEFAULT);
+        v.setSingleLine(true); v.setText(t);
+        v.setBackgroundColor(Color.argb(200, 8, 8, 8)); v.setPadding(18, 2, 18, 6);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.START;                  // lignes alignées à gauche, le bloc entier est centré
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    void dessinerLignes(int couleur) {
+        lignesBox.removeAllViews();
+        for (String l : lignes) lignesBox.addView(ligne(l, couleur));
+        lignesBox.setVisibility(lignes.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     void montrer(String f, String a, boolean info, double duree) {
         h.removeCallbacks(effacer);
-        if (f.isEmpty() && a.isEmpty()) { boite.setVisibility(View.GONE); return; }
-        fr.setText(f); fr.setVisibility(f.isEmpty() ? View.GONE : View.VISIBLE);
-        fr.setTextColor(info ? Color.rgb(200, 200, 200) : Color.WHITE);
+        if (f.isEmpty() && a.isEmpty()) { lignes.clear(); dessinerLignes(Color.WHITE); boite.setVisibility(View.GONE); return; }
+        long t = System.currentTimeMillis();
+        if (info || t - dernierTexte > 4000) lignes.clear();       // message d'info, ou après un silence : on repart à vide
+        if (!f.isEmpty()) {
+            lignes.addAll(couper(f));
+            while (lignes.size() > LIGNES_MAX) lignes.remove(0);   // les plus anciennes sortent par le haut
+            dernierTexte = t;
+        }
+        dessinerLignes(info ? Color.rgb(200, 200, 200) : Color.WHITE);
         ar.setText(a);
-        // seulement le français si le Mac n'envoie pas d'arabe (cadre fixe de 2 lignes françaises)
         ar.setVisibility(a.isEmpty() ? View.GONE : View.VISIBLE);
         boite.setVisibility(View.VISIBLE);
         if (duree > 0) h.postDelayed(effacer, (long) (duree * 1000));
+        if (info) lignes.clear();                                    // l'info ne reste pas comme « ligne précédente »
     }
 
     @Override public int onStartCommand(Intent i, int f, int id) {

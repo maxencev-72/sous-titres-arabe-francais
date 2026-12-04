@@ -212,15 +212,20 @@ final class ProjectionDifferee: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    var cleAffichee = ""
     @MainActor func rafraichir() {
         let t = synchro.currentTime().seconds
-        var fr = "", ar = "", info = false
+        var fr = "", ar = "", info = false, avant = ""
         if let i = sousTitres.lastIndex(where: { $0.debut <= t + 0.05 }) {
             let s = sousTitres[i]
             let suivant = i + 1 < sousTitres.count ? sousTitres[i + 1].debut : .infinity
             let lecture = 1.6 + 0.055 * Double(s.fr.count)
             let finAff = min(suivant, max(s.fin + 0.7, s.debut + lecture), s.debut + 9)
-            if t < finAff { fr = s.fr; ar = s.ar }
+            if t < finAff {
+                fr = s.fr; ar = s.ar
+                // style YouTube : la fin de la réplique d'avant reste au-dessus si elle vient juste de finir
+                if i > 0, s.debut - sousTitres[i - 1].fin < 3 { avant = sousTitres[i - 1].fr }
+            }
         }
         let maintenant = CACurrentMediaTime()
         if fr.isEmpty {
@@ -229,8 +234,11 @@ final class ProjectionDifferee: NSObject, SCStreamOutput, SCStreamDelegate {
                 fr = "Préparation des sous-titres… \(Int(restant.rounded(.up))) s — pour arrêter : ⌃⌥Q ou clic sur l'icône du Dock"; info = true
             } else if maintenant < messageJusqua { fr = messageTexte; info = true }
         }
-        if fr != vue.fr || ar != vue.ar || info != vue.info {
-            vue.fr = fr; vue.ar = ar; vue.info = info; vue.needsDisplay = true
+        let cle = avant + "\u{1}" + fr
+        if cle != cleAffichee || ar != vue.ar || info != vue.info {
+            cleAffichee = cle
+            let l = (avant.isEmpty ? [] : vue.couper(avant)) + (fr.isEmpty ? [] : vue.couper(fr))
+            vue.lignes = Array(l.suffix(Bandeau.lignesMax)); vue.ar = ar; vue.info = info; vue.needsDisplay = true
         }
     }
 
