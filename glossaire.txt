@@ -94,3 +94,16 @@
 خديجة = Khadija (prénom)
 حميدة = Hamida (prénom)
 سعاد = Souad (prénom)
+
+# Bab al-Hara et séries de quartier (4/12)
+# أبو et أم ne sont PAS mis exprès : avec l'indice, Aya écrit le prénom en lettres arabes (« Abou حميد »), que l'appli
+# efface ensuite (« Hé, Abou »), ou invente un prénom. Sans indice : « Abu Hamid », « Abou Dibo » (essai du 4/12).
+# la حارة = le quartier (بحارتكن = « dans votre quartier », pas « marins »)
+حارة|حارات = quartier
+حارتنا = notre quartier
+حارتكن|حارتكم = votre quartier
+حارتهم|حارتن = leur quartier
+حارتو|حارته = son quartier
+حارتي = mon quartier
+زعيم = chef (le Zaïm)
+عكيد = l'Akid (homme fort du quartier)
