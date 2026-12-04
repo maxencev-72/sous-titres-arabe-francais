@@ -708,7 +708,9 @@ final class Appli: NSObject, NSApplicationDelegate {
         capture?.arreter()
         projection?.arreter()
         lienTele?.arreter()
-        for p in [serveur, serveurGemma, serveurNLLB, serveurAya] { if let s = p, s.isRunning { s.terminate(); s.waitUntilExit() } }
+        let tous = [serveur, serveurDirect, serveurGemma, serveurNLLB, serveurAya].compactMap { $0 }.filter { $0.isRunning }
+        tous.forEach { $0.terminate() }           // tous en même temps, puis on attend (chaque gardien arrête son serveur)
+        tous.forEach { $0.waitUntilExit() }
     }
 
     // Arrêt facile : re-clic sur l'icône du Dock, menu du Dock, ⌃⌥Q partout
@@ -772,6 +774,71 @@ final class Appli: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { self.bandeau.afficher(fr: t, ar: "", info: true, duree: duree) }
     }
 
+    // Gardien (4/12) : chaque serveur (Cohere, Whisper, NLLB, Aya, Gemma) est lancé par ce petit script.
+    // Si l'appli disparaît, même tuée net ou plantée, le script s'en aperçoit (son parent change) et arrête le serveur
+    // en moins de 1 s ; à la fermeture normale (SIGTERM), il l'arrête aussi (KILL au bout de 4 s). Jamais de serveur orphelin
+    // qui garderait la mémoire de la carte graphique (16 Go partagés : un seul gros modèle local à la fois).
+    static let scriptGarde = """
+    p=$1; shift
+    "$@" & c=$!
+    fin=
+    trap 'fin=1' TERM INT HUP
+    while [ -z "$fin" ] && kill -0 $c 2>/dev/null && [ "$(ps -o ppid= -p $$ | tr -d ' ')" = "$p" ]; do sleep 0.5 & wait $!; done
+    kill -TERM $c 2>/dev/null
+    i=0; while kill -0 $c 2>/dev/null && [ $i -lt 16 ]; do sleep 0.25; i=$((i+1)); done
+    kill -KILL $c 2>/dev/null
+    wait $c 2>/dev/null
+    """
+    func garder(_ p: Process) {
+        guard let exe = p.executableURL, exe.path != "/bin/sh" else { return }
+        p.arguments = ["-c", Appli.scriptGarde, "garde", "\(getpid())", exe.path] + (p.arguments ?? [])
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    }
+
+    // Lance une commande courte et rend sa sortie (vide si échec ou si elle dépasse le délai)
+    func sortie(_ exe: String, _ args: [String], delai: Double = 3) async -> String {
+        await withCheckedContinuation { (k: CheckedContinuation<String, Never>) in
+            DispatchQueue.global().async {
+                let p = Process(); p.executableURL = URL(fileURLWithPath: exe); p.arguments = args
+                let tube = Pipe(); p.standardOutput = tube; p.standardError = FileHandle.nullDevice
+                guard (try? p.run()) != nil else { k.resume(returning: ""); return }
+                let minuterie = DispatchWorkItem { if p.isRunning { p.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + delai, execute: minuterie)
+                let d = tube.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit(); minuterie.cancel()
+                k.resume(returning: String(decoding: d, as: UTF8.self))
+            }
+        }
+    }
+
+    // Serveur resté seul d'une ancienne version de l'appli (sans gardien) sur ce port : arrêté s'il est bien à nous
+    // (orphelin rattaché à launchd, ligne de commande dans notre dossier). Un serveur d'une autre instance vivante est laissé.
+    func nettoyerOrphelin(port: Int) async {
+        let pids = await sortie("/usr/sbin/lsof", ["-nP", "-t", "-iTCP:\(port)", "-sTCP:LISTEN"]).split(separator: "\n").compactMap { Int32($0) }
+        for pid in pids {
+            let ppid = await sortie("/bin/ps", ["-o", "ppid=", "-p", "\(pid)"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let cmd = await sortie("/bin/ps", ["-ww", "-o", "command=", "-p", "\(pid)"])
+            guard ppid == "1", cmd.contains(dossier.path) else { continue }
+            kill(pid, SIGTERM)
+            for _ in 0..<20 where kill(pid, 0) == 0 { try? await Task.sleep(nanoseconds: 250_000_000) }
+            if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+            journal.log("Serveur orphelin arrêté sur le port \(port) (pid \(pid))")
+        }
+    }
+
+    // Modèles chargés dans LM Studio (lecture seule, via « lms ps »). LM Studio n'est interrogé que s'il est déjà ouvert,
+    // pour ne jamais le réveiller.
+    func modelesLMStudio() async -> [String] {
+        let lms = NSHomeDirectory() + "/.lmstudio/bin/lms"
+        guard FileManager.default.isExecutableFile(atPath: lms) else { return [] }
+        let ouvert = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "ai.elementlabs.lmstudio" }
+        let demon = !(await sortie("/usr/bin/pgrep", ["-x", "llmster"])).isEmpty
+        guard ouvert || demon else { return [] }
+        let j = await sortie(lms, ["ps", "--json"], delai: 5)
+        guard let a = try? JSONSerialization.jsonObject(with: Data(j.utf8)) as? [[String: Any]] else { return [] }
+        return a.map { ($0["displayName"] as? String) ?? ($0["identifier"] as? String) ?? "modèle" }
+    }
+
     func serveurPret(_ url: URL) async -> Bool {
         var req = URLRequest(url: url); req.timeoutInterval = 1
         return (try? await URLSession.shared.data(for: req)) != nil
@@ -782,6 +849,7 @@ final class Appli: NSObject, NSApplicationDelegate {
     // Lance whisper-server (ou réutilise celui qui tourne) ; false si échec
     func lancerServeur() async -> Bool {
         let url = urlWhisper
+        await nettoyerOrphelin(port: r.port)
         if await serveurPret(url) {
             journal.log("whisper-server déjà lancé sur le port \(r.port), réutilisé")
         // mode Mac aussi depuis le 4/12 (sauf sens « auto » : la détection de langue reste à Whisper)
@@ -807,6 +875,8 @@ final class Appli: NSObject, NSApplicationDelegate {
             let logURL = dossier.appendingPathComponent("journaux/whisper-server.log")
             FileManager.default.createFile(atPath: logURL.path, contents: nil)
             if let h = try? FileHandle(forWritingTo: logURL) { p.standardOutput = h; p.standardError = h }
+            let argsWhisper = p.arguments!
+            garder(p)
             do { try p.run() } catch { await message("Erreur au lancement de whisper-server : \(error.localizedDescription)", duree: 60); return false }
             serveur = p
             var ok = false
@@ -817,9 +887,10 @@ final class Appli: NSObject, NSApplicationDelegate {
             // 2e Whisper seulement si l'arabe en direct est demandé au lancement (sinon : mémoire et puce libérées)
             if r.arabeDirect && reglageFichier("arabe_direct") == "1" {
                 let q = Process(); q.executableURL = URL(fileURLWithPath: bin)
-                var a = p.arguments!; if let i = a.firstIndex(of: "--port") { a[i + 1] = "\(r.port + 1)" }
+                var a = argsWhisper; if let i = a.firstIndex(of: "--port") { a[i + 1] = "\(r.port + 1)" }
                 q.arguments = a
                 if let h = try? FileHandle(forWritingTo: logURL) { q.standardOutput = h; q.standardError = h }
+                garder(q)
                 if (try? q.run()) != nil {
                     serveurDirect = q
                     let u = URL(string: "http://127.0.0.1:\(r.port + 1)")!
@@ -849,6 +920,7 @@ final class Appli: NSObject, NSApplicationDelegate {
         let logURL = dossier.appendingPathComponent("journaux/cohere-serveur.log")
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
         if let h = try? FileHandle(forWritingTo: logURL) { p.standardOutput = h; p.standardError = h }
+        garder(p)
         do { try p.run() } catch { journal.log("Cohere : \(error.localizedDescription) → Whisper"); return nil }
         return p
     }
@@ -864,7 +936,7 @@ final class Appli: NSObject, NSApplicationDelegate {
         serveurNLLB = nil
         if let s = serveurAya, s.isRunning { s.terminate() }
         serveurAya = nil
-        DispatchQueue.main.async { self.ayaPret = false; self.ayaContexte = [] }
+        DispatchQueue.main.async { self.ayaPret = false; self.ayaContexte = []; self.ayaBloque = false }
     }
 
     // Traduction rapide (NLLB, ≈ 0,3 s) pour la phrase en cours ; Apple reste pour la phrase finale
@@ -872,6 +944,7 @@ final class Appli: NSObject, NSApplicationDelegate {
     let urlNLLB = URL(string: "http://127.0.0.1:8180")!
     var nllbPret = false
     func lancerNLLB() async {
+        await nettoyerOrphelin(port: 8180)
         if await serveurPret(urlNLLB) { nllbPret = true; return }
         let py = dossier.appendingPathComponent("nllb-env/bin/python").path
         let mod = dossier.appendingPathComponent("modeles/nllb-600M-ct2").path
@@ -882,6 +955,7 @@ final class Appli: NSObject, NSApplicationDelegate {
         p.executableURL = URL(fileURLWithPath: py)
         p.arguments = ["-I", dossier.appendingPathComponent("nllb-serveur.py").path, mod, "8180"]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        garder(p)
         do { try p.run() } catch { journal.log("NLLB : \(error.localizedDescription)"); return }
         serveurNLLB = p
         for _ in 0..<60 { if await serveurPret(urlNLLB) { nllbPret = true; journal.log("NLLB prêt"); return }; try? await Task.sleep(nanoseconds: 500_000_000) }
@@ -904,6 +978,7 @@ final class Appli: NSObject, NSApplicationDelegate {
     var ayaContexte: [String] = []
     nonisolated(unsafe) var ayaDerniere = "", ayaDerniereSource = ""        // répliques précédentes (même sens), vidé au changement de sens / d'épisode
     var ayaLancement = false
+    var ayaBloque = false                 // Aya pas chargé car LM Studio occupe la mémoire (message déjà affiché)
     // deux emplacements Aya (3/12) : avec un seul, 1 réplique sur 10 arrivait pendant la précédente et partait chez NLLB (moins bon).
     // Une réplique va chez NLLB seulement si les deux sont occupés.
     var ayaLibres = [true, true]
@@ -974,14 +1049,36 @@ final class Appli: NSObject, NSApplicationDelegate {
         guard await MainActor.run(body: { () -> Bool in if ayaPret || ayaLancement { return false }; ayaLancement = true; return true }) else { return }
         defer { DispatchQueue.main.async { self.ayaLancement = false } }
         let modele = dossier.appendingPathComponent("modeles/aya-expanse-8b-Q4_K_M.gguf").path
-        if !(await ayaEnBonneSante()) {                    // un serveur déjà lancé (plantage précédent) est réutilisé
+        await nettoyerOrphelin(port: 8186)
+        if !(await ayaEnBonneSante()) {                    // un serveur d'une autre instance vivante (SousTitres / SousTitres Télé) est réutilisé
             guard FileManager.default.fileExists(atPath: modele) else { journal.log("Aya absent : traduction NLLB"); return }
+            // 4/12 : 16 Go partagés = un seul gros modèle local à la fois. Si LM Studio a un modèle chargé (agent local),
+            // on ne charge pas Aya par-dessus (le modèle de LM Studio planterait, mémoire pleine) : NLLB traduit, et on réessaie toutes les 30 s.
+            let lms = await modelesLMStudio()
+            if !lms.isEmpty {
+                let noms = lms.joined(separator: ", ")
+                let dejaDit = await MainActor.run { () -> Bool in let d = ayaBloque; ayaBloque = true; return d }
+                if !dejaDit {
+                    journal.log("LM Studio a un modèle chargé (\(noms)) : Aya non chargé, traduction NLLB")
+                    await message("LM Studio a un modèle chargé (\(noms)) : traduction simple pour ne pas saturer la mémoire. Éjectez-le dans LM Studio pour la traduction précise.", duree: 10)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+                    guard let self, self.serveur?.isRunning == true else { return }
+                    Task.detached { await self.lancerAya() }
+                }
+                return
+            }
+            if await MainActor.run(body: { ayaBloque }) {
+                await MainActor.run { ayaBloque = false }
+                journal.log("LM Studio libre : chargement d'Aya")
+            }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/llama-server")
             p.arguments = ["-m", modele, "--host", "127.0.0.1", "--port", "8186", "-ngl", "99", "-c", "8192", "-fa", "on", "-np", "2", "-ctk", "q8_0", "-ctv", "q8_0", "--cache-reuse", "16"]
             let logURL = dossier.appendingPathComponent("journaux/aya-server.log")
             FileManager.default.createFile(atPath: logURL.path, contents: nil)
             if let h = try? FileHandle(forWritingTo: logURL) { p.standardOutput = h; p.standardError = h }
+            garder(p)
             do { try p.run() } catch { journal.log("Aya : \(error.localizedDescription)"); return }
             serveurAya = p
             var ok = false
@@ -1516,6 +1613,7 @@ final class Appli: NSObject, NSApplicationDelegate {
     let urlGemma = URL(string: "http://127.0.0.1:8179")!
     func demarrerGemma() async {
         let modele = dossier.appendingPathComponent("modeles/gemma-3-4b-it-Q4_K_M.gguf").path
+        await nettoyerOrphelin(port: 8179)
         if await serveurPret(urlGemma.appendingPathComponent("health")) { return }
         guard FileManager.default.fileExists(atPath: modele) else {
             journal.log("Modèle Gemma absent : traduction Apple utilisée"); r.gemma = false; return
@@ -1526,6 +1624,7 @@ final class Appli: NSObject, NSApplicationDelegate {
         let logURL = dossier.appendingPathComponent("journaux/llama-server.log")
         FileManager.default.createFile(atPath: logURL.path, contents: nil)
         if let h = try? FileHandle(forWritingTo: logURL) { p.standardOutput = h; p.standardError = h }
+        garder(p)
         do { try p.run() } catch { r.gemma = false; return }
         serveurGemma = p
         for _ in 0..<120 { if await serveurPret(urlGemma.appendingPathComponent("health")) { journal.log("Gemma prêt"); return }; try? await Task.sleep(nanoseconds: 500_000_000) }
