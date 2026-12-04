@@ -2,11 +2,32 @@
 
 Des sous-titres **français**, en direct, sur la télé, pour les séries et émissions en **arabe levantin**
 (syrien, libanais), et dans l'autre sens **français → arabe** pour une personne arabophone.
-Né pour un couple franco-syrien qui voulait regarder les mêmes séries ensemble.
+Né pour un couple franco-syrien qui voulait regarder les mêmes séries ensemble, sans mettre pause
+toutes les deux minutes pour demander « qu'est-ce qu'il a dit ? ».
 
 - **Tout tourne sur un Mac**, sans Internet, sans compte, gratuit. Le son ne quitte pas la maison.
 - **Seulement du texte** : rien n'est enregistré ni copié, aucune protection anti-copie n'est contournée.
-- **≈ 1,5 s de décalage** entre la parole et le sous-titre.
+- **≈ 1,5 s de décalage** entre la parole et le sous-titre : moins de temps qu'il n'en faut pour
+  refuser poliment la troisième assiette de kebbé que propose votre belle-mère (ce qui, de toute façon,
+  ne marche jamais).
+
+## À quoi ça sert (et à quoi ça ne sert pas)
+
+C'est un outil pour **quand il n'existe aucune vraie traduction** :
+- une série syrienne ou libanaise sur Shahid, YouTube ou une chaîne arabe, **sans sous-titres français** ;
+- une émission en direct, un talk-show, un vieux feuilleton que personne n'a jamais sous-titré ;
+- une vidéo YouTube en arabe dialectal (les sous-titres automatiques de YouTube comprennent mal le syrien) ;
+- dans l'autre sens, **français → arabe** : une chaîne française, un film, un journal télévisé, pour la
+  personne de la famille qui parle arabe.
+
+Les séries où l'on parle les deux langues (Bab al-Hara, pendant le mandat français : les officiers parlent
+français) sont prévues : en arabe → français, une réplique déjà en français n'a pas de sous-titre, puisqu'on
+la comprend ; en français → arabe, c'est l'arabe qui n'est pas traduit.
+
+**Si de vrais sous-titres existent, prenez-les.** Ils sont faits par des humains, qui ont vu l'épisode en
+entier, connaissent les personnages et ont eu le temps de réfléchir. Ici, une machine traduit à la volée
+ce qu'elle entend, en une seconde et demie : c'est très utile pour suivre l'histoire, ce n'est pas un
+travail de traducteur.
 
 *[English summary below.](#english-summary)*
 
@@ -91,7 +112,19 @@ Le dossier doit être `~/SousTitresSyrie` (chemins fixes). Puis, pour la télé 
 ~/SousTitresSyrie/tele/construire.sh <adresse-IP-de-la-télé>:5555
 ```
 
-## Utiliser (télé)
+## Utiliser sur le Mac (vidéo lue sur le Mac : YouTube, Shahid dans le navigateur…)
+
+1. Lancer la vidéo, en plein écran de préférence.
+2. Cliquer sur **SousTitres** (Dock ou Applications). Au premier lancement, macOS demande l'autorisation
+   d'*enregistrer l'écran et l'audio système* : c'est ce qui permet d'entendre le son de la vidéo.
+3. Après ≈ 20 s, l'image revient **avec 15 s de différé** et les sous-titres tombent pile au bon moment.
+   Le sens (arabe → français ou français → arabe) se choisit par clic droit sur l'icône du Dock.
+4. Arrêter : **⌃⌥Q**, ou re-cliquer sur l'icône du Dock.
+
+Hors plein écran, le sous-titre se place au-dessus du Dock. Les plateformes protégées (Netflix…) donnent
+une image noire quand on la filme : l'outil le voit et passe alors en direct, sans différé.
+
+## Utiliser sur la télé
 
 1. Sur le Mac : cliquer sur **SousTitres Télé** (dans Applications). Le Mac doit rester allumé,
    sur le même Wi-Fi. Les modèles se chargent en ≈ 20 s.
@@ -106,8 +139,9 @@ Rien ne démarre tout seul : on allume quand on veut, on éteint depuis la tuile
 - Les modèles tournent en local et n'écoutent que sur le Mac lui-même (127.0.0.1).
 - La télé et le Mac sont **appairés** par un jeton secret, `jeton-appairage.txt`, créé au premier
   `tele/construire.sh` et intégré à l'appli télé. Il n'est jamais publié (`.gitignore`).
-  Défi-réponse HMAC-SHA256 à la connexion, puis chaque message est signé : un autre appareil du
-  Wi-Fi ne peut ni recevoir le son, ni afficher du texte sur la télé.
+  Défi-réponse HMAC-SHA256 à la connexion, puis chaque message est signé avec une clé propre à la
+  séance et porte un numéro qui augmente toujours : un autre appareil du Wi-Fi ne peut ni recevoir
+  le son, ni afficher du texte sur la télé, ni renvoyer un ancien message qu'il aurait intercepté.
 - Changer de jeton : supprimer `jeton-appairage.txt`, relancer `tele/construire.sh`, puis
   `./sous-titres --construire`.
 
@@ -125,9 +159,16 @@ Le détail des réglages et de tous les essais (moteurs comparés, chiffres) est
 ## Limites connues
 
 - Les scènes de foule, la musique forte ou un débit très rapide donnent encore des phrases confuses.
-- Aya invente parfois un peu sur les bouts de phrase très courts ; elle ajoute parfois un « Hé, » de trop.
-- Un prénom rare peut être traduit par son sens : l'ajouter au glossaire.
+- Aya invente parfois un peu sur les bouts de phrase très courts, et ajoute parfois un « Hé, » de trop
+  (elle a sans doute pris l'habitude de dire oui chaque fois qu'on lui demande de traduire).
+- Un prénom rare peut être traduit par son sens : l'ajouter au glossaire. Sinon, Nour devient « lumière »
+  et la scène prend une tournure mystique inattendue.
+- Les expressions syriennes sont un sport de combat : تقبرني (« que tu m'enterres ») veut dire « mon chéri ».
+  L'outil le sait ; personne ne vous menace.
 - Le mode télé n'a été essayé que sur une Freebox Player POP.
+- Le détecteur de langue a été réglé sur une chaîne syrienne (aucune réplique prise à tort pour du français)
+  et des voix françaises de synthèse ; pas encore sur un vrai épisode de Bab al-Hara, où les officiers
+  ont souvent l'accent.
 
 ## Modèles utilisés et licences
 
@@ -139,6 +180,7 @@ les télécharge depuis Hugging Face, chacun sous sa propre licence.
 | [oddadmix/cohere-transcribe-arabic-07-2026-dialectal](https://huggingface.co/oddadmix/cohere-transcribe-arabic-07-2026-dialectal) | reconnaissance de l'arabe dialectal | Apache 2.0 |
 | [CohereLabs Cohere Transcribe Arabic](https://huggingface.co/handy-computer/cohere-transcribe-arabic-07-2026-gguf) (GGUF) | modèle de base | Apache 2.0 |
 | [Silero VAD](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf) | détecteur de voix | MIT |
+| [VoxLingua107 ECAPA](https://huggingface.co/handy-computer/lang-id-voxlingua107-ecapa-gguf) (SpeechBrain) | détecteur de langue (arabe ou français) | Apache 2.0 |
 | [Aya Expanse 8B](https://huggingface.co/bartowski/aya-expanse-8b-GGUF) (Cohere Labs) | traduction | **CC-BY-NC 4.0 (non commercial)** |
 | [NLLB-200 600M](https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8) (Meta) | traduction de secours | **CC-BY-NC 4.0 (non commercial)** |
 | [Whisper large-v3-turbo](https://huggingface.co/ggerganov/whisper.cpp) (OpenAI) | mode Mac, secours | MIT |

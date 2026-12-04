@@ -6,7 +6,10 @@
 //  - TCP 5006 : poignée de main mutuelle AVANT tout son (HMAC-SHA256 des nonces et des deux adresses IP vues de
 //    chaque côté, ce qui empêche aussi de relayer la poignée de main) ; une connexion n'en remplace une autre
 //    qu'une fois authentifiée.
-//  - UDP 5005 / 5008 : chaque message porte « \n » + HMAC ; la source doit être l'appareil appairé.
+//  - UDP 5005 / 5008 : chaque message porte « \n » + numéro + « \n » + HMAC, calculé avec une clé propre à la séance
+//    (dérivée du jeton et des deux nonces de la poignée de main) et le sens du message (m2t / t2m) ; le numéro doit
+//    toujours augmenter : un message intercepté puis renvoyé, ou venu d'une séance précédente, est ignoré (4/12).
+//    La source doit en plus être l'appareil appairé.
 import Foundation
 import Network
 import IOKit.pwr_mgt
@@ -36,16 +39,15 @@ enum Appairage {
         if t.hasPrefix("::ffff:") { t = String(t.dropFirst(7)) }
         return t
     }
-    // message UDP signé : contenu + « \n » + HMAC en hexadécimal
-    static func signer(_ d: Data) -> Data { d + Data("\n".utf8) + Data(code(d).map { String(format: "%02x", $0) }.joined().utf8) }
-    static func verifier(_ d: Data) -> Data? {
-        guard let i = d.lastIndex(of: 0x0A) else { return nil }
-        let corps = d[d.startIndex..<i], hex = String(decoding: d[(i + 1)...], as: UTF8.self)
-        guard hex.count == 64 else { return nil }
-        var c = Data(); var k = hex.startIndex
-        while k < hex.endIndex { let f = hex.index(k, offsetBy: 2); guard let b = UInt8(hex[k..<f], radix: 16) else { return nil }; c.append(b); k = f }
-        return valide(c, Data(corps)) ? Data(corps) : nil
+    static func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
+    static func octets(_ h: String) -> Data? {
+        guard h.count % 2 == 0 else { return nil }
+        var c = Data(); var k = h.startIndex
+        while k < h.endIndex { let f = h.index(k, offsetBy: 2); guard let b = UInt8(h[k..<f], radix: 16) else { return nil }; c.append(b); k = f }
+        return c
     }
+    // clé de la séance : HMAC(jeton, "seance" + nonce Mac + nonce télé)
+    static func cleSeance(_ nM: Data, _ nT: Data) -> SymmetricKey { SymmetricKey(data: code(Data("seance".utf8) + nM + nT)) }
 }
 
 final class LienTele {
@@ -64,6 +66,30 @@ final class LienTele {
     var surDeconnexion: (() -> Void)?
     var surSens: ((String) -> Void)?
     var ecouteSens: NWListener?
+    // séance en cours (tout est lu et modifié sur la file « tele »)
+    var seance: SymmetricKey?
+    var compteurEnvoi: UInt64 = 0
+    var dernierRecu: UInt64 = 0
+
+    // message UDP signé : contenu + « \n » + numéro + « \n » + HMAC(clé de séance, "m2t\n" + numéro + "\n" + contenu)
+    func signer(_ d: Data) -> Data? {
+        guard let k = seance else { return nil }
+        compteurEnvoi += 1
+        let n = Data(String(compteurEnvoi).utf8), sep = Data("\n".utf8)
+        let c = Data(HMAC<SHA256>.authenticationCode(for: Data("m2t\n".utf8) + n + sep + d, using: k))
+        return d + sep + n + sep + Data(Appairage.hex(c).utf8)
+    }
+    // message de la télé : signature de la séance (sens t2m) et numéro plus grand que le dernier reçu
+    func verifier(_ d0: Data) -> Data? {
+        let d = Data(d0)
+        guard let k = seance, let i = d.lastIndex(of: 0x0A), let j = d[..<i].lastIndex(of: 0x0A) else { return nil }
+        let corps = d[..<j], nTxt = String(decoding: d[(j + 1)..<i], as: UTF8.self)
+        guard let n = UInt64(nTxt), n > dernierRecu, let c = Appairage.octets(String(decoding: d[(i + 1)...], as: UTF8.self)), c.count == 32,
+              HMAC<SHA256>.isValidAuthenticationCode(c, authenticating: Data("t2m\n".utf8) + Data(nTxt.utf8) + Data("\n".utf8) + Data(corps), using: k)
+        else { return nil }
+        dernierRecu = n
+        return Data(corps)
+    }
 
     init(journal: Journal) { self.journal = journal }
 
@@ -84,7 +110,7 @@ final class LienTele {
                 c.receiveMessage { d0, _, _, _ in
                     // seulement la télé appairée et connectée, message signé
                     var source: NWEndpoint.Host?; if case .hostPort(let h, _) = c.endpoint { source = h }
-                    let d = d0.flatMap { Appairage.verifier($0) }
+                    let d = d0.flatMap { self?.verifier($0) }
                     guard d != nil, let a = self?.adresseTele, Appairage.ip(source) == Appairage.ip(a) else { c.cancel(); return }
                     if let d, let t = String(data: d, encoding: .utf8), t.hasPrefix("LAT ") { self?.journal.log("latence capture télé \(t.dropFirst(4)) ms") }
                     if let d, let t = String(data: d, encoding: .utf8), t.hasPrefix("SENS ") {
@@ -150,14 +176,15 @@ final class LienTele {
             fini = true
             c.send(content: Appairage.code(Data("mac".utf8) + Data(nT) + Data(ipT.utf8) + Data(ipM.utf8)), completion: .contentProcessed { _ in })
             self.journal.log("Appairage vérifié : \(ipT)")
-            self.adopter(c)
+            self.adopter(c, seance: Appairage.cleSeance(nM, Data(nT)))
         }
     }
 
     // connexion authentifiée : elle remplace la précédente
-    func adopter(_ c: NWConnection) {
+    func adopter(_ c: NWConnection, seance k: SymmetricKey) {
         connexion?.cancel()
         connexion = c; reste = Data()
+        seance = k; compteurEnvoi = 0; dernierRecu = 0
         if case .hostPort(let h, _) = c.endpoint {
             adresseTele = h
             versTele?.cancel()
@@ -230,20 +257,21 @@ final class LienTele {
     func envoyer(fr: String, ar: String, info: Bool, duree: Double, ajout: Bool = false) {
         let j: [String: Any] = ["fr": fr, "ar": ar, "info": info, "duree": duree, "ajout": ajout, "position": LienTele.position]
         guard let d = try? JSONSerialization.data(withJSONObject: j) else { return }
-        file.async { self.versTele?.send(content: Appairage.signer(d), completion: .idempotent) }
+        file.async { if let m = self.signer(d) { self.versTele?.send(content: m, completion: .idempotent) } }
     }
 
     func envoyerDirect(stable: String, hypothese: String) {
         let j: [String: Any] = ["direct": true, "ar": stable, "arh": hypothese]
         guard let d = try? JSONSerialization.data(withJSONObject: j) else { return }
-        file.async { self.versTele?.send(content: Appairage.signer(d), completion: .idempotent) }
+        file.async { if let m = self.signer(d) { self.versTele?.send(content: m, completion: .idempotent) } }
     }
 
     func arreter() {
         if let v = versTele {   // prévenir la télé, envoi immédiat avant de quitter
             let j = try? JSONSerialization.data(withJSONObject: ["fr": "SousTitres Télé arrêté sur le Mac", "ar": "", "info": true, "duree": 6] as [String: Any])
             let fin = DispatchSemaphore(value: 0)
-            v.send(content: j.map { Appairage.signer($0) }, completion: .contentProcessed { _ in fin.signal() })
+            let m = file.sync { j.flatMap { self.signer($0) } }
+            v.send(content: m, completion: .contentProcessed { _ in fin.signal() })
             _ = fin.wait(timeout: .now() + 0.5)
         }
         minuterieBalise?.cancel(); ecoute?.cancel(); ecouteSens?.cancel(); connexion?.cancel()

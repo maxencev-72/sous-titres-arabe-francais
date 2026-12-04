@@ -17,6 +17,7 @@ de parole) et Aya dispose de 4 s par réplique au lieu de 2. Essai sur 3 min d'u
 38 répliques sur 38 traduites par Aya, chaque sous-titre prêt au plus 8,9 s après le début de la
 réplique, donc affiché à l'heure. En mode `--sens auto` (détection de la langue), c'est Whisper qui
 écoute ; le secours de traduction est la traduction Apple hors ligne.
+Hors plein écran, le sous-titre se place au-dessus du Dock.
 
 ## Le principe : un léger différé pour des sous-titres pile à l'heure
 
@@ -96,10 +97,17 @@ s'affiche **par-dessus** la vidéo. C'est seulement du texte : le son de la sér
 **Appairage (sécurité) :** la télé et le Mac partagent un jeton secret
 (`jeton-appairage.txt`, créé par `tele/construire.sh` et mis dans l'appli télé, jamais publié).
 À chaque connexion, chacun prouve à l'autre qu'il connaît le jeton (défi-réponse HMAC-SHA256),
-puis chaque message (sous-titres, choix du sens, mesures) est signé. Un autre appareil du Wi-Fi ne
+puis chaque message (sous-titres, choix du sens, mesures) est signé avec une clé propre à la séance et porte
+un numéro qui augmente toujours : un message intercepté puis renvoyé est ignoré. Un autre appareil du Wi-Fi ne
 peut donc ni recevoir le son de la télé, ni afficher du texte dessus. Si la télé affiche
 « Mac refusé : appairage différent », reconstruire l'appli télé avec `tele/construire.sh` depuis
 ce Mac.
+
+**Séries en deux langues** (Bab al-Hara, les scènes avec les officiers français) : un petit détecteur de
+langue (VoxLingua107, 27 Mo) écoute chaque réplique. En arabe → français, une réplique en français n'est pas
+sous-titrée ; en français → arabe, une réplique en arabe non plus. Il ne coupe que s'il est sûr à 90 % et juge
+vraiment hésiter entre arabe et français. Réglé le 4/12 : 0 réplique syrienne sur 382 coupée à tort, phrases
+françaises reconnues, ≈ 12 ms par réplique. Les répliques écartées sont notées dans `journaux/cohere-serveur.log`.
 
 **Arrêter :** tuile **Sous-titres** → « Éteindre » ; sur le Mac : re-cliquer sur l'icône
 **SousTitres Télé** du Dock, ou **⌃⌥Q**.

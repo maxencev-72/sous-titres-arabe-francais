@@ -18,8 +18,12 @@ javac -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath $JAR -classpath
 $BT/d8 --min-api 26 --lib $JAR --output build/dex $(find build/classes -name '*.class')
 cp build/base.apk build/non-aligne.apk && (cd build/dex && zip -q ../non-aligne.apk classes.dex)
 $BT/zipalign -f 4 build/non-aligne.apk build/aligne.apk
-[ -f cle.jks ] || keytool -genkeypair -keystore cle.jks -storepass soustitres -keypass soustitres -alias st -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=SousTitres" >/dev/null 2>&1
-$BT/apksigner sign --ks cle.jks --ks-pass pass:soustitres --out SousTitresFR.apk build/aligne.apk
+# mot de passe de la clé de signature : tiré au hasard à la création, gardé dans cle-mdp.txt (jamais publié)
+[ -f cle.jks ] || { (umask 077; openssl rand -hex 16 > cle-mdp.txt); }
+[ -s cle-mdp.txt ] || { echo "cle-mdp.txt manquant (mot de passe de cle.jks)"; exit 1; }
+export MDP=$(cat cle-mdp.txt)
+[ -f cle.jks ] || keytool -genkeypair -keystore cle.jks -storepass:env MDP -keypass:env MDP -alias st -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=SousTitres" >/dev/null 2>&1
+$BT/apksigner sign --ks cle.jks --ks-pass env:MDP --out SousTitresFR.apk build/aligne.apk
 echo "APK prête : $(pwd)/SousTitresFR.apk"
 if [ -n "$1" ]; then
   adb -s "$1" install -r SousTitresFR.apk

@@ -52,28 +52,52 @@ public class Incrustation extends Service {
     volatile boolean connecte = false;
     volatile InetAddress refuse; volatile long refuseJusqua = 0; boolean refusAffiche = false;
     volatile int portMac = 5006;
+    // séance (4/12) : clé dérivée du jeton et des deux nonces de la poignée de main ; numéros croissants dans chaque
+    // sens : un message intercepté puis renvoyé, ou venu d'une séance précédente, est ignoré
+    static final class Seance {
+        final byte[] cle;
+        final java.util.concurrent.atomic.AtomicLong envoi = new java.util.concurrent.atomic.AtomicLong();
+        volatile long dernierRecu = 0;
+        Seance(byte[] cle) { this.cle = cle; }
+    }
+    volatile Seance seance;   // remplacée d'un bloc à chaque poignée de main réussie
 
     // Appairage (4/12) : jeton secret partagé avec le Mac, mis dans l'appli par tele/construire.sh (classe Jeton générée)
-    static byte[] hmac(byte[]... parts) throws Exception {
+    static byte[] hmacCle(byte[] cle, byte[]... parts) throws Exception {
         Mac m = Mac.getInstance("HmacSHA256");
-        m.init(new SecretKeySpec(Jeton.JETON.getBytes("UTF-8"), "HmacSHA256"));
+        m.init(new SecretKeySpec(cle, "HmacSHA256"));
         for (byte[] p : parts) m.update(p);
         return m.doFinal();
     }
+    static byte[] hmac(byte[]... parts) throws Exception { return hmacCle(Jeton.JETON.getBytes("UTF-8"), parts); }
     static String hex(byte[] b) { StringBuilder sb = new StringBuilder(); for (byte x : b) sb.append(String.format("%02x", x & 0xff)); return sb.toString(); }
     static String ip(InetAddress a) { String t = a.getHostAddress(); int i = t.indexOf('%'); if (i >= 0) t = t.substring(0, i); if (t.startsWith("::ffff:")) t = t.substring(7); return t; }
-    // message UDP signé : contenu + « \n » + HMAC hexadécimal ; renvoie le contenu, ou null si la signature est fausse
-    static String verifier(byte[] d, int n) {
+    // message UDP du Mac : contenu + « \n » + numéro + « \n » + HMAC(clé de séance, "m2t\n" + numéro + "\n" + contenu) ;
+    // renvoie le contenu, ou null si la signature est fausse ou le numéro déjà vu
+    String verifier(byte[] d, int n) {
         try {
+            Seance se = seance; if (se == null) return null;
             int i = n - 1; while (i >= 0 && d[i] != '\n') i--;
-            if (i < 0 || n - i - 1 != 64) return null;
-            byte[] corps = java.util.Arrays.copyOfRange(d, 0, i);
-            String attendu = hex(hmac(corps));
+            if (i < 1 || n - i - 1 != 64) return null;
+            int j = i - 1; while (j >= 0 && d[j] != '\n') j--;
+            if (j < 0) return null;
+            String num = new String(d, j + 1, i - j - 1, "UTF-8");
+            long no = Long.parseLong(num);
+            if (no <= se.dernierRecu) return null;
+            byte[] corps = java.util.Arrays.copyOfRange(d, 0, j);
+            String attendu = hex(hmacCle(se.cle, ("m2t\n" + num + "\n").getBytes("UTF-8"), corps));
             String recu = new String(d, i + 1, 64, "UTF-8");
-            return MessageDigest.isEqual(attendu.getBytes("UTF-8"), recu.getBytes("UTF-8")) ? new String(corps, "UTF-8") : null;
+            if (!MessageDigest.isEqual(attendu.getBytes("UTF-8"), recu.getBytes("UTF-8"))) return null;
+            se.dernierRecu = no;
+            return new String(corps, "UTF-8");
         } catch (Exception e) { return null; }
     }
-    static byte[] signer(String m) throws Exception { return (m + "\n" + hex(hmac(m.getBytes("UTF-8")))).getBytes("UTF-8"); }
+    byte[] signer(String m) throws Exception {
+        Seance se = seance; if (se == null) throw new IllegalStateException("pas de séance");
+        String num = Long.toString(se.envoi.incrementAndGet());
+        byte[] c = hmacCle(se.cle, ("t2m\n" + num + "\n").getBytes("UTF-8"), m.getBytes("UTF-8"));
+        return (m + "\n" + num + "\n" + hex(c)).getBytes("UTF-8");
+    }
     static void lireTout(InputStream in, byte[] b) throws Exception {
         int k = 0; while (k < b.length) { int r = in.read(b, k, b.length - k); if (r < 0) throw new java.io.EOFException(); k += r; }
     }
@@ -92,7 +116,11 @@ public class Incrustation extends Service {
             out.write(r); out.flush();
             byte[] rep = new byte[32]; lireTout(in, rep);
             boolean ok = MessageDigest.isEqual(rep, hmac("mac".getBytes("UTF-8"), nT, ipT, ipM));
-            if (ok) sock.setSoTimeout(0);
+            if (ok) {
+                sock.setSoTimeout(0);
+                // nouvelle séance : nouvelle clé, numéros repartant de zéro (avant « connecte »)
+                seance = new Seance(hmac("seance".getBytes("UTF-8"), nM, nT));
+            }
             return ok;
         } catch (Exception e) { Log.w(TAG, "poignée de main", e); return false; }
     }

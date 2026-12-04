@@ -587,12 +587,31 @@ final class Bandeau {
     let panneau: NSPanel
     let vue = VueSousTitres()
     var minuterie: Timer?
+    var surveillance: Timer?
+    let numeroEcran: Int
+
+    // le sous-titre se pose au-dessus du Dock quand il est visible en bas de l'écran
+    // (en plein écran ou Dock masqué : 4,5 % du bas, comme avant)
+    static func cadre(_ n: Int) -> NSRect {
+        let ecrans = NSScreen.screens
+        let e = ecrans.indices.contains(n) ? ecrans[n] : (NSScreen.main ?? ecrans[0])
+        let f = e.frame, v = e.visibleFrame
+        let dock = max(0, v.minY - f.minY)
+        let bas = max(f.height * 0.045, dock > 1 ? dock + f.height * 0.012 : 0)
+        return NSRect(x: f.minX, y: f.minY + bas, width: f.width, height: f.height * 0.4)
+    }
+
+    func replacer() {
+        let c = Bandeau.cadre(numeroEcran)
+        if c != panneau.frame { panneau.setFrame(c, display: true) }
+    }
 
     init(r: Reglages) {
+        numeroEcran = r.ecran
         let ecrans = NSScreen.screens
         let e = ecrans.indices.contains(r.ecran) ? ecrans[r.ecran] : (NSScreen.main ?? ecrans[0])
         let f = e.frame
-        let cadre = NSRect(x: f.minX, y: f.minY + f.height * 0.045, width: f.width, height: f.height * 0.4)
+        let cadre = Bandeau.cadre(r.ecran)
         panneau = NSPanel(contentRect: cadre, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panneau.level = .screenSaver
         panneau.isOpaque = false
@@ -605,6 +624,9 @@ final class Bandeau {
         vue.arabe = r.arabe
         panneau.contentView = vue
         panneau.orderFrontRegardless()
+        // le Dock apparaît ou disparaît (plein écran, réglages, autre écran) : on vérifie toutes les 2 s
+        surveillance = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.replacer() }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.replacer() }
     }
 
     func afficher(fr: String, ar: String, info: Bool = false, duree: Double? = nil) {
@@ -888,7 +910,7 @@ final class Appli: NSObject, NSApplicationDelegate {
             + "لا يطلع خلقك = « ne t'énerve pas » ; تقبرني = « mon chéri » ou « ma chérie » ; الله يرضى عليك = « que Dieu te bénisse » ; يمّا = « maman ». "
             + "Si la réplique n'a aucun sens, réponds seulement : … "
             + "Réponds uniquement par la traduction, sur une seule ligne.",
-        "fr": "Tu es sous-titreur professionnel. Tu traduis en arabe les dialogues d'une série en français, pour une spectatrice syrienne. "
+        "fr": "Tu es sous-titreur professionnel. Tu traduis en arabe les dialogues d'une série en français, pour un public syrien. "
             + "La transcription automatique peut contenir des fautes : devine le sens le plus probable. Traduis UNIQUEMENT la dernière réplique, "
             + "en arabe simple et naturel (proche du parler syrien), court comme un sous-titre, fidèle au sens. N'invente rien. "
             + "Réponds uniquement par la traduction en écriture arabe, sur une seule ligne."]

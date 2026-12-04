@@ -22,7 +22,27 @@ import os
 VAD_SEUIL = float(os.environ.get("VAD_SEUIL", "0.5"))
 _vad_chemin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "asr-essais/silero/silero-vad-v6.2-F32.gguf")
 vad = T.Model(_vad_chemin).vad_session() if os.path.exists(_vad_chemin) else None
+# Détecteur de langue (VoxLingua107 ECAPA, 27 Mo, Apache 2.0), facultatif. Séries où l'on parle aussi français
+# (Bab al-Hara : officiers du mandat français) : en mode arabe → français, une réplique déjà en français n'a pas
+# besoin de sous-titre, et Cohere l'écrirait en lettres arabes (« لجنرال أو دوني دفويلت… ») ; dans l'autre sens,
+# une réplique en arabe est ignorée de la même façon. Seulement si le détecteur en est sûr (LID_SEUIL) et s'il juge
+# vraiment que c'est de l'arabe ou du français (part ≥ LID_PART) : quand il se trompe sur du syrien, il pense en fait
+# à une tout autre langue (part ≈ 0). Mesuré le 4/12 : 0 réplique syrienne sur 382 prise pour du français,
+# phrases françaises reconnues à 100 % (p 1,0, part ≥ 0,96), ≈ 12 ms par réplique.
+_lid_chemin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "asr-essais/langid/lang-id-voxlingua107-ecapa-Q8_0.gguf")
+lid = T.Model(_lid_chemin).langid_session() if os.path.exists(_lid_chemin) else None
+LID_SEUIL = float(os.environ.get("LID_SEUIL", "0.9"))
+LID_PART = float(os.environ.get("LID_PART", "0.6"))
 verrou = threading.Lock()
+
+def autre_langue(pcm, langue):
+    if lid is None or langue not in ("ar", "fr") or len(pcm) < 16000 * 0.8: return None
+    try:
+        r = lid.run(np.ascontiguousarray(pcm, dtype=np.float32), allowed=["ar", "fr"])
+    except Exception:
+        return None
+    c = r.candidates[0]
+    return (c.code, c.p) if c.code != langue and c.p >= LID_SEUIL and r.allowed_mass >= LID_PART else None
 
 # balises que le modèle écrit sur la musique ou le bruit : « @@@موسيقى », « (موسيقى مبهجة) », « [ضحك] »
 BALISES = re.compile(r"(@@@|###)\S*|[\(\[][^\)\]]*(موسيقى|ضوضاء|تصفيق|ضحك|موسيقا|music|applause|laughter)[^\)\]]*[\)\]]", re.I)
@@ -47,6 +67,10 @@ def transcrire(pcm, langue):
         return "", -5.0, 0, 0
     kw = {"language": langue} if langue and langue != "auto" else {}
     with verrou:
+        autre = autre_langue(pcm, langue)
+        if autre:
+            print(f"réplique en {autre[0]} ({autre[1]:.2f}) : pas de sous-titre", flush=True)
+            return "", -5.0, 0, 0
         try:
             r = session.run(np.ascontiguousarray(pcm, dtype=np.float32), **kw)
         except T.OutputTruncated as e:        # boucle de répétition coupée : on garde le début
@@ -105,5 +129,7 @@ class Gestion(BaseHTTPRequestHandler):
 
 # chauffe
 transcrire(np.zeros(16000, dtype=np.float32), "ar")
+if lid is not None: autre_langue(np.random.default_rng(0).normal(0, 0.05, 32000).astype(np.float32), "ar")
+print("Détecteur de langue : " + ("actif" if lid is not None else "absent"), flush=True)
 print(f"Cohere prêt sur le port {PORT} : {MODELE}", flush=True)
 HTTPServer(("127.0.0.1", PORT), Gestion).serve_forever()

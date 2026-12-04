@@ -13,7 +13,7 @@ if [ "$D" != "$HOME/SousTitresSyrie" ]; then
 fi
 [ "$(uname -m)" = "arm64" ] || { echo "Il faut un Mac Apple Silicon (M1, M2, M3, M4…)."; exit 1; }
 command -v brew >/dev/null || { echo "Installer d'abord Homebrew : https://brew.sh"; exit 1; }
-cd "$D"; mkdir -p modeles journaux asr-essais/silero asr-essais/cohere-arabic/gguf asr-essais/cohere-dialectal
+cd "$D"; mkdir -p modeles journaux asr-essais/silero asr-essais/cohere-arabic/gguf asr-essais/cohere-dialectal asr-essais/langid
 
 echo "== 1/6 Outils (llama.cpp, whisper.cpp, cmake, uv, python 3.11)"
 brew install llama.cpp whisper-cpp cmake uv python@3.11
@@ -66,6 +66,9 @@ if [ ! -f "$Q" ]; then
   asr-essais/transcribe.cpp/build/bin/transcribe-quantize asr-essais/cohere-dialectal/cohere-dialectal-v1-BF16.gguf "$Q" --quant Q8_0
   rm -f asr-essais/cohere-dialectal/cohere-dialectal-v1-BF16.gguf asr-essais/cohere-dialectal/src/model.safetensors
 fi
+# Détecteur de langue VoxLingua107 (Apache 2.0, 27 Mo) : une réplique déjà dans la langue de l'écran n'est pas traduite
+L=asr-essais/langid/lang-id-voxlingua107-ecapa-Q8_0.gguf
+[ -f "$L" ] || telecharger handy-computer/lang-id-voxlingua107-ecapa-gguf asr-essais/langid lang-id-voxlingua107-ecapa-Q8_0.gguf
 # Whisper (MIT) : utilisé par le mode Mac et en secours (asr=whisper)
 [ -f modeles/ggml-large-v3-turbo-q8_0.bin ] || curl -L --fail -o modeles/ggml-large-v3-turbo-q8_0.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin
